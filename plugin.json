@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "bottle.buddy",
+	"version": "0.1.0",
+	"title": "Bottle-Buddy",
+	"description": "Live animated AI companion side pane and Kitty/Braille/ASCII TTY subscriber for Pi Roam — bring your own sprite pack, PiP props, and multi-speaker captions."
+}
