@@ -423,7 +423,7 @@ def pack_roots() -> list[Path]:
     if raw:
         return [Path(raw).expanduser()]
     home = Path.home()
-    return [home / ".config" / "bottle-packs", home / ".config" / "goblin-packs"]
+    return [home / ".config" / "bottle" / "packs", home / ".config" / "bottle-packs", home / ".config" / "goblin-packs"]
 
 
 def _parse_optional_rgb(val: Any) -> tuple[int, int, int] | None:
@@ -1684,6 +1684,7 @@ def render_frame(
         or err_str
         or reason_str
         or tools_list
+        or caption_str
         or state.get("preview")
         or mood != "idle"
     )
@@ -2030,10 +2031,7 @@ def main() -> int:
         pack_idx = 0
 
     if args.render == "auto":
-        if pack_idx >= 0:
-            renderer = "kitty" if supports_kitty() else "braille"
-        else:
-            renderer = "ascii"
+        renderer = "braille" if pack_idx >= 0 else "ascii"
     else:
         renderer = args.render
 

@@ -157,7 +157,13 @@ function clearEmote(session: string): void {
 }
 
 function packsRoot(): string {
-	return resolve(process.env.BOTTLE_PACKS_DIR ?? join(homedir(), ".config", "goblin-packs"));
+	const envDir = process.env.BOTTLE_PACKS_DIR ?? process.env.GOBLIN_PACKS_DIR;
+	if (envDir) return resolve(envDir);
+	const unifiedDir = join(homedir(), ".config", "bottle", "packs");
+	if (existsSync(unifiedDir)) return unifiedDir;
+	const bottleDir = join(homedir(), ".config", "bottle-packs");
+	if (existsSync(bottleDir)) return bottleDir;
+	return join(homedir(), ".config", "goblin-packs");
 }
 
 function mimeForExt(ext: string): string | null {
