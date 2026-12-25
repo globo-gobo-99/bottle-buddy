@@ -1704,7 +1704,7 @@ def render_frame(
         blinking=blinking,
         outfit=active_outfit,
         bit=active_bit,
-        now_s=now_s,
+        now_s=t_anim,
     )
     has_sprite = sprite_path is not None
     eff_renderer = renderer if has_sprite else "ascii"
