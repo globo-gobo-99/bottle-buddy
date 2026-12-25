@@ -87,6 +87,7 @@ const emoteRecords = new Map<string, EmoteRecord>();
 const emoteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const emoteListeners = new Map<string, Set<(val: EmoteRecord | null) => void>>();
 let lastActiveSessionId: string | null = null;
+let focusedSessionId: string | null = null;
 
 function notifyEmote(session: string, value: EmoteRecord | null): void {
 	for (const fn of emoteListeners.get(session) ?? []) {
@@ -247,6 +248,10 @@ function pickActiveSession(entries: readonly SessionGoblinEntry[], askedSession:
 		const exact = entries.find((e) => e.session === askedSession || e.name === askedSession);
 		if (exact) return exact;
 	}
+	if (focusedSessionId) {
+		const focused = entries.find((e) => e.session === focusedSessionId);
+		if (focused) return focused;
+	}
 	const sorted = [...entries].sort((a, b) => {
 		const mp = MOOD_PRIORITY[b.mood] - MOOD_PRIORITY[a.mood];
 		if (mp !== 0) return mp;
@@ -351,6 +356,23 @@ function serveGoblinHttp(host: FacetHost<PiRoamPrincipal>): void {
 								sessions,
 							},
 						};
+					},
+				},
+				"POST /bottle/focus": {
+					public: true,
+					handler: async (request): Promise<HttpResponse> => {
+						if (!authorizeFeedRequest(request)) {
+							return { kind: "error", status: 403, message: "bottle.buddy: loopback or bearer token required" };
+						}
+						const body = (await request.json(4096)) as { session?: string; clear?: boolean } | null;
+						if (body?.clear) {
+							focusedSessionId = null;
+							return { kind: "json", value: { ok: true, focused: null } };
+						}
+						const s = typeof body?.session === "string" ? body.session.trim() : "";
+						focusedSessionId = s || null;
+						if (focusedSessionId) lastActiveSessionId = focusedSessionId;
+						return { kind: "json", value: { ok: true, focused: focusedSessionId } };
 					},
 				},
 				"POST /bottle/emote": {
