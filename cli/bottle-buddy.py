@@ -64,12 +64,12 @@ BRAILLE_BITS = (
     (0x40, 0x80),
 )
 
-# 2x4 Bayer ordered dithering thresholds (0..255) for crisp manga/line-art Braille shading
-BAYER_2X4 = (
-    (28, 164),
-    (204, 84),
-    (116, 236),
-    (184, 56),
+# Ordered 2x4 Bayer dither thresholds (0..1) tuned for cel-shaded anime ink + midtones (ported from term_gremlin)
+BAYER_2X4: tuple[tuple[float, float], ...] = (
+    (0.11, 0.51),
+    (0.63, 0.24),
+    (0.32, 0.72),
+    (0.81, 0.41),
 )
 
 
@@ -167,16 +167,22 @@ def resolve_prop_path(pack: dict[str, Any] | None, prop: str | None) -> Path | N
     return p if p.is_file() else None
 
 
-def load_cropped_rgba(path: Path, max_w: int, max_h: int, cam: str = "bust") -> Image.Image:
+def load_cropped_rgba(path: Path, max_w: int, max_h: int, cam: str = "tight") -> Image.Image:
     with Image.open(path) as im:
         rgba = ImageOps.exif_transpose(im).convert("RGBA")
     # Trim transparent margins so the character fills the CRT nicely
     bbox = rgba.getbbox()
     if bbox:
         rgba = rgba.crop(bbox)
-    # CAM:BUST — crop top ~52% of tall full-body sprites so head, hair, and face get 2x dot resolution
-    if cam == "bust" and rgba.height > int(rgba.width * 1.15):
-        rgba = rgba.crop((0, 0, rgba.width, max(16, int(rgba.height * 0.52))))
+    w, h = rgba.size
+    # CAM:TIGHT (default) — center 72% x top 42% (matches term_gremlin tight bust for 3x face dot density)
+    if cam == "tight" and h > int(w * 1.15):
+        tw = max(16, int(round(w * 0.72)))
+        tx0 = max(0, (w - tw) // 2)
+        rgba = rgba.crop((tx0, 0, min(w, tx0 + tw), max(16, int(round(h * 0.42)))))
+    # CAM:BUST — full width x top 58%
+    elif cam == "bust" and h > int(w * 1.15):
+        rgba = rgba.crop((0, 0, w, max(16, int(round(h * 0.58)))))
     rgba.thumbnail((max(8, max_w), max(8, max_h)), Image.Resampling.LANCZOS)
     return rgba
 
@@ -187,7 +193,7 @@ def render_braille(
     rows: int,
     bg_rgb: tuple[int, int, int],
     chroma: tuple[int, int, int],
-    cam: str = "bust",
+    cam: str = "tight",
 ) -> list[str]:
     px_w = max(4, cols * 2)
     px_h = max(8, rows * 4)
@@ -248,14 +254,14 @@ def render_braille(
                         op_g += g
                         op_b += b
                         g_val = g_pix[px, py]
-                        lum = clamp_u8(g_val + (g_val - b_pix[px, py]) * 1.4)
+                        cluma = max(0.0, min(1.0, (g_val + (g_val - b_pix[px, py]) * 1.4) / 255.0))
                         rim = (
                             not is_opaque(px - 1, py)
                             or not is_opaque(px + 1, py)
                             or not is_opaque(px, py - 1)
                             or not is_opaque(px, py + 1)
                         )
-                        if rim or lum >= bayer_row[dx]:
+                        if rim or cluma >= bayer_row[dx]:
                             mask |= bits_row[dx]
                             r_sum += r
                             g_sum += g
@@ -270,20 +276,6 @@ def render_braille(
                         clamp_u8((vr * 0.78 + chroma[0] * 0.22) * scan),
                         clamp_u8((vg * 0.78 + chroma[1] * 0.22) * scan),
                         clamp_u8((vb * 0.78 + chroma[2] * 0.22) * scan),
-                    )
-                    if opaque > lit:
-                        ar, ag, ab = op_r // opaque, op_g // opaque, op_b // opaque
-                        cell_bg = (
-                            clamp_u8(bg_rgb[0] * 0.65 + ar * 0.22),
-                            clamp_u8(bg_rgb[1] * 0.65 + ag * 0.22),
-                            clamp_u8(bg_rgb[2] * 0.65 + ab * 0.22),
-                        )
-                elif opaque > 0:
-                    ar, ag, ab = op_r // opaque, op_g // opaque, op_b // opaque
-                    cell_bg = (
-                        clamp_u8(bg_rgb[0] * 0.55 + ar * 0.28),
-                        clamp_u8(bg_rgb[1] * 0.55 + ag * 0.28),
-                        clamp_u8(bg_rgb[2] * 0.55 + ab * 0.28),
                     )
 
             if cell_bg != last_bg:
@@ -544,7 +536,7 @@ def main() -> int:
     ap.add_argument("--token", default=os.environ.get("BOTTLE_STREAM_TOKEN", ""))
     ap.add_argument("--pack", default=os.environ.get("BOTTLE_PACK", ""), help="Pack id in ~/.config/goblin-packs/")
     ap.add_argument("--render", choices=("auto", "kitty", "braille", "ascii"), default="auto")
-    ap.add_argument("--cam", choices=("bust", "full"), default="bust", help="Camera framing (bust zooms head/shoulders)")
+    ap.add_argument("--cam", choices=("tight", "bust", "full"), default="tight", help="Camera framing (tight zooms face/bust)")
     ap.add_argument("--interval", type=float, default=0.45, help="Poll interval in seconds")
     ap.add_argument("--once", action="store_true", help="Render one frame and exit")
     args = ap.parse_args()
@@ -714,7 +706,7 @@ def main() -> int:
                         cache.clear()
                         last_frame_text = ""
                     elif ch == "c":
-                        cam = "full" if cam == "bust" else "bust"
+                        cam = {"tight": "bust", "bust": "full", "full": "tight"}.get(cam, "tight")
                         cache.clear()
                         last_frame_text = ""
                     elif ch == "k":
