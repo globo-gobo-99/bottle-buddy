@@ -78,6 +78,8 @@ type SessionGoblinEntry = GoblinSnapshot & {
 	readonly session: string;
 	readonly name: string;
 	readonly lastActivityAt: number;
+	readonly thinking: string | null;
+	readonly subagentTier: "heavy" | "mid" | "fast" | null;
 	readonly bubble: string | null;
 	readonly pip: string | null;
 	readonly speaker: string | null;
@@ -85,6 +87,13 @@ type SessionGoblinEntry = GoblinSnapshot & {
 	readonly outfit: string | null;
 	readonly bit: string | null;
 };
+
+function classifyModelTier(modelName: string | null | undefined): "heavy" | "mid" | "fast" {
+	const m = (modelName ?? "").toLowerCase();
+	if (/\b(carbon|opus|pro|o1|o3|r1|max|ultra|405b|large)\b/.test(m)) return "heavy";
+	if (/\b(flash|lite|mini|haiku|nano|hydrogen|small|tiny|fast|7b|8b)\b/.test(m)) return "fast";
+	return "mid";
+}
 
 // In-memory ephemeral emote store (keyed by session id, automatic TTL expiry + reactive subscribers)
 const emoteRecords = new Map<string, EmoteRecord>();
@@ -332,6 +341,16 @@ function serveGoblinHttp(host: FacetHost<PiRoamPrincipal>): void {
 										}
 										const convs = convWatch.value.rows;
 										const mainKey = agent.main.value;
+										let subagentTier: "heavy" | "mid" | "fast" | null = null;
+										try {
+											const subWatch = await agent.subagents.watch(ctx);
+											subWatch.start(async () => {});
+											const busySub = subWatch.value.rows.find((s) => s.run.kind === "busy");
+											if (busySub) subagentTier = classifyModelTier(busySub.model?.model);
+											await subWatch.stop();
+										} catch {
+											subagentTier = null;
+										}
 										const snap = deriveGoblinState(convs, mainKey, viewers);
 										const primary = convs.find((c) => c.conversation === mainKey) ?? convs[0];
 										const emote = readActiveEmote(session);
@@ -342,6 +361,8 @@ function serveGoblinHttp(host: FacetHost<PiRoamPrincipal>): void {
 										sessions.push({
 											...snap,
 											mood: effectiveMood,
+											thinking: primary?.model?.thinking ?? null,
+											subagentTier,
 											bubble: emote?.bubble ?? null,
 											pip: emote?.pip ?? null,
 											speaker: emote?.speaker ?? null,

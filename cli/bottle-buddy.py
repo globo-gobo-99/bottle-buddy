@@ -486,6 +486,9 @@ def discover_packs() -> list[dict[str, Any]]:
                                 "badge": str(bval.get("badge") or bkey.replace("_", " ").upper()),
                             }
 
+                raw_triggers = data.get("triggers") if isinstance(data.get("triggers"), dict) else {}
+                triggers = {str(k).lower(): str(v) for k, v in raw_triggers.items() if isinstance(v, str)}
+
                 seen_ids.add(entry.name)
                 found.append(
                     {
@@ -500,6 +503,7 @@ def discover_packs() -> list[dict[str, Any]]:
                         },
                         "outfits": outfits,
                         "bits": bits,
+                        "triggers": triggers,
                         "chroma": _parse_optional_rgb(data.get("chroma")),
                     }
                 )
@@ -1698,6 +1702,19 @@ def render_frame(
     blinking = bool(state.get("blinking"))
     active_outfit = (state.get("outfit") or "").strip() or None
     active_bit = (state.get("bit") or "").strip() or None
+    if not active_bit and pack and not state.get("preview"):
+        trig: dict[str, str] = pack.get("triggers") or {}
+        sub_tier = (state.get("subagent_tier") or "").strip().lower()
+        if sub_tier and f"subagent:{sub_tier}" in trig:
+            active_bit = trig[f"subagent:{sub_tier}"]
+        if not active_bit:
+            for tname in state.get("tools") or []:
+                tlow = str(tname).strip().lower()
+                if f"tool:{tlow}" in trig:
+                    active_bit = trig[f"tool:{tlow}"]
+                    break
+        if not active_bit and f"mood:{mood}" in trig:
+            active_bit = trig[f"mood:{mood}"]
     sprite_path, bit_badge, outfit_chroma = resolve_sprite_path(
         pack,
         mood,
@@ -2132,6 +2149,7 @@ def main() -> int:
     show_help = False
     manual_outfit: str | None = None
     manual_bit: str | None = None
+    last_seen_thinking: str | None = None
     bank = SpriteBank()
     cache: dict[str, Any] = {}
 
@@ -2202,6 +2220,8 @@ def main() -> int:
             "tools": (active or {}).get("tools") or [],
             "rounds": (active or {}).get("rounds") or 0,
             "model_label": (active or {}).get("modelLabel"),
+            "thinking": (active or {}).get("thinking"),
+            "subagent_tier": (active or {}).get("subagentTier"),
             "session_name": (active or {}).get("name"),
             "viewers": (active or {}).get("viewers", 0),
             "bubble": (active or {}).get("bubble"),
@@ -2315,6 +2335,11 @@ def main() -> int:
                 last_payload = ""
 
             st = build_state(now)
+            cur_thinking = st.get("thinking")
+            if cur_thinking and last_seen_thinking and cur_thinking != last_seen_thinking:
+                set_toast(f"Effort -> {str(cur_thinking).upper()}")
+            if cur_thinking:
+                last_seen_thinking = str(cur_thinking)
             current_pack = resolve_active_pack(st)
             active_toast = toast_text if now < toast_until else ""
 
