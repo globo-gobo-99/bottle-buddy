@@ -1965,10 +1965,14 @@ def render_frame(
             )
             bx0 = center_x * sub_x - sp_raster.width // 2
             top_sub = pol_rows * sub_y
-            if eff_crop in ("bust", "tight") or pol_rows > 0:
-                by0 = max(top_sub, vp_rows * sub_y - sp_raster.height - (2 if eff_renderer == "braille" else 1))
+            slack_sub = max(0, avail_rows * sub_y - sp_raster.height)
+            if pol_rows > 0:
+                by0 = top_sub + int(slack_sub * 0.65)
+            elif eff_crop in ("bust", "tight"):
+                # Center vertically with a subtle floor bias so narrow tall panes never leave a huge black ceiling
+                by0 = top_sub + int(slack_sub * 0.55)
             else:
-                by0 = top_sub + (avail_rows * sub_y - sp_raster.height) // 2
+                by0 = top_sub + slack_sub // 2
 
             blits.append(
                 RasterBlit(
