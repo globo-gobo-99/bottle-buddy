@@ -25,6 +25,8 @@ export const GoblinEmote = obj({
 	pip: opt(str({ max: 64 })),
 	speaker: opt(str({ max: 64 })),
 	pack: opt(str({ max: 64 })),
+	outfit: opt(str({ max: 64 })),
+	bit: opt(str({ max: 64 })),
 	expiresAt: int(),
 });
 
@@ -57,6 +59,8 @@ export const GoblinEmotes = goblinPlugin.remote("emotes", {
 				pip: opt(str({ max: 64 })),
 				speaker: opt(str({ max: 64 })),
 				pack: opt(str({ max: 64 })),
+				outfit: opt(str({ max: 64 })),
+				bit: opt(str({ max: 64 })),
 				ttlSeconds: opt(int({ min: 1, max: 300 })),
 			}),
 			GoblinEmote,

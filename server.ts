@@ -51,6 +51,8 @@ type EmoteRecord = {
 	readonly pip?: string;
 	readonly speaker?: string;
 	readonly pack?: string;
+	readonly outfit?: string;
+	readonly bit?: string;
 	readonly expiresAt: number;
 };
 
@@ -80,6 +82,8 @@ type SessionGoblinEntry = GoblinSnapshot & {
 	readonly pip: string | null;
 	readonly speaker: string | null;
 	readonly pack: string | null;
+	readonly outfit: string | null;
+	readonly bit: string | null;
 };
 
 // In-memory ephemeral emote store (keyed by session id, automatic TTL expiry + reactive subscribers)
@@ -114,12 +118,16 @@ function writeEmote(
 	ttlSeconds = 45,
 	speaker?: string,
 	pack?: string,
+	outfit?: string,
+	bit?: string,
 ): EmoteRecord {
 	const validMood = mood && (GOBLIN_MOODS as readonly string[]).includes(mood) ? mood : undefined;
 	const cleanBubble = bubble?.trim().slice(0, 140) || undefined;
 	const cleanPip = pip?.trim().slice(0, 64) || undefined;
 	const cleanSpeaker = speaker?.trim().slice(0, 64) || undefined;
 	const cleanPack = pack?.trim().slice(0, 64) || undefined;
+	const cleanOutfit = outfit?.trim().slice(0, 64) || undefined;
+	const cleanBit = bit?.trim().slice(0, 64) || undefined;
 	const ttlMs = Math.max(1, Math.min(300, ttlSeconds)) * 1000;
 	const record: EmoteRecord = {
 		...(validMood ? { mood: validMood } : {}),
@@ -127,6 +135,8 @@ function writeEmote(
 		...(cleanPip ? { pip: cleanPip } : {}),
 		...(cleanSpeaker ? { speaker: cleanSpeaker } : {}),
 		...(cleanPack && SAFE_PACK_ID.test(cleanPack) ? { pack: cleanPack } : {}),
+		...(cleanOutfit && SAFE_PACK_ID.test(cleanOutfit) ? { outfit: cleanOutfit } : {}),
+		...(cleanBit && SAFE_PACK_ID.test(cleanBit) ? { bit: cleanBit } : {}),
 		expiresAt: Date.now() + ttlMs,
 	};
 	emoteRecords.set(session, record);
@@ -336,6 +346,8 @@ function serveGoblinHttp(host: FacetHost<PiRoamPrincipal>): void {
 											pip: emote?.pip ?? null,
 											speaker: emote?.speaker ?? null,
 											pack: emote?.pack ?? null,
+											outfit: emote?.outfit ?? null,
+											bit: emote?.bit ?? null,
 											session,
 											name: row.name || primary?.name || session.slice(0, 8),
 											lastActivityAt: primary?.lastActivityAt ?? 0,
@@ -394,6 +406,8 @@ function serveGoblinHttp(host: FacetHost<PiRoamPrincipal>): void {
 							pip?: string;
 							speaker?: string;
 							pack?: string;
+							outfit?: string;
+							bit?: string;
 							ttlSeconds?: number;
 							clear?: boolean;
 						} | null;
@@ -413,7 +427,17 @@ function serveGoblinHttp(host: FacetHost<PiRoamPrincipal>): void {
 						}
 						let emote: EmoteRecord | null = null;
 						for (const s of targets) {
-							emote = writeEmote(s, body?.mood, body?.bubble, body?.pip, body?.ttlSeconds ?? 45, body?.speaker, body?.pack);
+							emote = writeEmote(
+								s,
+								body?.mood,
+								body?.bubble,
+								body?.pip,
+								body?.ttlSeconds ?? 45,
+								body?.speaker,
+								body?.pack,
+								body?.outfit,
+								body?.bit,
+							);
 						}
 						return { kind: "json", value: { ok: true, emote } };
 					},
@@ -446,8 +470,8 @@ export default defineFacet((host) => {
 			lastActiveSessionId = session;
 			return {
 				emote: self.derive([sig], ([v]) => v),
-				setEmote: async ({ mood, bubble, pip, speaker, pack, ttlSeconds }) =>
-					writeEmote(session, mood, bubble, pip, ttlSeconds ?? 45, speaker, pack),
+				setEmote: async ({ mood, bubble, pip, speaker, pack, outfit, bit, ttlSeconds }) =>
+					writeEmote(session, mood, bubble, pip, ttlSeconds ?? 45, speaker, pack, outfit, bit),
 				clearEmote: async () => {
 					clearEmote(session);
 					return null;

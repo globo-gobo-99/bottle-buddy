@@ -449,6 +449,43 @@ def discover_packs() -> list[dict[str, Any]]:
                 sprites = data.get("sprites")
                 if not isinstance(sprites, dict) or not sprites:
                     continue
+                raw_outfits = data.get("outfits") if isinstance(data.get("outfits"), dict) else {}
+                outfits: dict[str, dict[str, Any]] = {}
+                for okey, oval in raw_outfits.items():
+                    if isinstance(oval, dict):
+                        osprites = {k: v for k, v in (oval.get("sprites") if isinstance(oval.get("sprites"), dict) else oval).items() if isinstance(v, str)}
+                        if osprites:
+                            outfits[str(okey)] = {
+                                "name": str(oval.get("name") or okey),
+                                "sprites": osprites,
+                                "chroma": _parse_optional_rgb(oval.get("chroma")),
+                            }
+                # Also auto-discover SillyTavern/PNGTuber-style outfits/<name>/ subfolders
+                outfits_dir = entry / "outfits"
+                if outfits_dir.is_dir():
+                    for odir in sorted(outfits_dir.iterdir()):
+                        if not odir.is_dir() or odir.name in outfits:
+                            continue
+                        osprites = {
+                            f.stem.lower(): str(f.relative_to(entry))
+                            for f in sorted(odir.iterdir())
+                            if f.is_file() and f.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg")
+                        }
+                        if osprites:
+                            outfits[odir.name] = {"name": odir.name, "sprites": osprites, "chroma": None}
+
+                raw_bits = data.get("bits") if isinstance(data.get("bits"), dict) else {}
+                bits: dict[str, dict[str, Any]] = {}
+                for bkey, bval in raw_bits.items():
+                    if isinstance(bval, dict) and isinstance(bval.get("frames"), list):
+                        frames = [f for f in bval["frames"] if isinstance(f, str)]
+                        if frames:
+                            bits[str(bkey)] = {
+                                "frames": frames,
+                                "fps": float(bval.get("fps") or 2.5),
+                                "badge": str(bval.get("badge") or bkey.replace("_", " ").upper()),
+                            }
+
                 seen_ids.add(entry.name)
                 found.append(
                     {
@@ -461,6 +498,8 @@ def discover_packs() -> list[dict[str, Any]]:
                             for k, v in (data.get("props") if isinstance(data.get("props"), dict) else {}).items()
                             if isinstance(v, str)
                         },
+                        "outfits": outfits,
+                        "bits": bits,
                         "chroma": _parse_optional_rgb(data.get("chroma")),
                     }
                 )
@@ -469,19 +508,53 @@ def discover_packs() -> list[dict[str, Any]]:
     return found
 
 
-def resolve_sprite_path(pack: dict[str, Any] | None, mood: str, *, blinking: bool = False) -> Path | None:
+def resolve_sprite_path(
+    pack: dict[str, Any] | None,
+    mood: str,
+    *,
+    blinking: bool = False,
+    outfit: str | None = None,
+    bit: str | None = None,
+    now_s: float = 0.0,
+) -> tuple[Path | None, str | None, tuple[int, int, int] | None]:
+    """Resolve active sprite path plus optional bit badge & per-outfit chroma override."""
     if not pack:
-        return None
+        return None, None, None
+    if bit:
+        binfo = (pack.get("bits") or {}).get(bit)
+        if isinstance(binfo, dict) and binfo.get("frames"):
+            frames = binfo["frames"]
+            fps = max(0.2, float(binfo.get("fps") or 2.5))
+            idx = int(now_s * fps) % len(frames)
+            bp = (pack["dir"] / frames[idx]).resolve()
+            if bp.is_file():
+                return bp, str(binfo.get("badge") or bit.upper()), None
+
+    if outfit:
+        oinfo = (pack.get("outfits") or {}).get(outfit)
+        if isinstance(oinfo, dict) and oinfo.get("sprites"):
+            ospr = oinfo["sprites"]
+            ochroma = oinfo.get("chroma")
+            if blinking and mood == "idle" and "blink" in ospr:
+                bp = (pack["dir"] / ospr["blink"]).resolve()
+                if bp.is_file():
+                    return bp, None, ochroma
+            target = ospr.get(mood) or ospr.get("idle")
+            if target:
+                p = (pack["dir"] / target).resolve()
+                if p.is_file():
+                    return p, None, ochroma
+
     sprites: dict[str, str] = pack["sprites"]
     if blinking and mood == "idle" and "blink" in sprites:
         bp = (pack["dir"] / sprites["blink"]).resolve()
         if bp.is_file():
-            return bp
+            return bp, None, None
     target = sprites.get(mood) or sprites.get("idle")
     if not target:
-        return None
+        return None, None, None
     p = (pack["dir"] / target).resolve()
-    return p if p.is_file() else None
+    return (p if p.is_file() else None), None, None
 
 
 def resolve_prop_path(pack: dict[str, Any] | None, prop: str | None) -> Path | None:
@@ -1623,7 +1696,16 @@ def render_frame(
     rail_chroma, mood_label = THEME[mood]
 
     blinking = bool(state.get("blinking"))
-    sprite_path = resolve_sprite_path(pack, mood, blinking=blinking)
+    active_outfit = (state.get("outfit") or "").strip() or None
+    active_bit = (state.get("bit") or "").strip() or None
+    sprite_path, bit_badge, outfit_chroma = resolve_sprite_path(
+        pack,
+        mood,
+        blinking=blinking,
+        outfit=active_outfit,
+        bit=active_bit,
+        now_s=now_s,
+    )
     has_sprite = sprite_path is not None
     eff_renderer = renderer if has_sprite else "ascii"
 
@@ -1642,14 +1724,20 @@ def render_frame(
         inner_cols = max(10, jar_right - jar_left - 2)
 
     crop_mode, cam_badge = resolve_auto_crop(cam, vp_rows, inner_cols, geom.cell_aspect, cache)
-    sprite_chroma = bank.get_sprite_chroma(sprite_path, pack) if sprite_path is not None else rail_chroma
+    sprite_chroma = (
+        outfit_chroma
+        if outfit_chroma is not None
+        else (bank.get_sprite_chroma(sprite_path, pack) if sprite_path is not None else rail_chroma)
+    )
 
     # --- Row 0: Single-row non-wrapping status pill (reclaims 8-12 rows of heavy box chrome!) ---
     pack_tag = pack["name"] if (pack and has_sprite) else "builtin"
     speaker = (state.get("speaker") or "").strip()
     spk_seg = f" · {speaker}" if speaker else ""
+    outfit_seg = f" · {active_outfit}" if (active_outfit and not bit_badge) else ""
+    bit_seg = f" « {bit_badge} »" if bit_badge else ""
     prev_seg = " [PREVIEW]" if state.get("preview") else ""
-    left_pill = f" ● {mood_label} · {pack_tag}{spk_seg}{prev_seg}"
+    left_pill = f" ● {mood_label} · {pack_tag}{outfit_seg}{spk_seg}{bit_seg}{prev_seg}"
 
     sess_name = (state.get("session_name") or "").strip()
     model_lbl = (state.get("model_label") or "").strip()
@@ -2038,6 +2126,8 @@ def main() -> int:
     cam = args.cam
     show_hud = bool(args.hud)
     show_help = False
+    manual_outfit: str | None = None
+    manual_bit: str | None = None
     bank = SpriteBank()
     cache: dict[str, Any] = {}
 
@@ -2114,6 +2204,8 @@ def main() -> int:
             "pip": (active or {}).get("pip"),
             "speaker": (active or {}).get("speaker"),
             "pack": (active or {}).get("pack"),
+            "outfit": (active or {}).get("outfit") or manual_outfit,
+            "bit": (active or {}).get("bit") or manual_bit,
             "reason": (active or {}).get("reason"),
             "error": err,
         }
@@ -2288,9 +2380,34 @@ def main() -> int:
                     elif ch == "k":
                         if packs:
                             pack_idx = -1 if pack_idx >= len(packs) - 1 else pack_idx + 1
+                            manual_outfit = None
+                            manual_bit = None
                             cache["kitty_key"] = None
                             lbl = packs[pack_idx]["name"] if pack_idx >= 0 else "builtin"
                             set_toast(f"Pack -> {lbl}")
+                    elif ch == "o":
+                        cp = packs[pack_idx] if pack_idx >= 0 else None
+                        okeys = sorted((cp.get("outfits") or {}).keys()) if cp else []
+                        if okeys:
+                            if manual_outfit is None:
+                                manual_outfit = okeys[0]
+                            else:
+                                idx = okeys.index(manual_outfit) if manual_outfit in okeys else -1
+                                manual_outfit = None if idx >= len(okeys) - 1 else okeys[idx + 1]
+                            manual_bit = None
+                            cache["kitty_key"] = None
+                            set_toast(f"Outfit -> {manual_outfit or 'default'}")
+                    elif ch == "b":
+                        cp = packs[pack_idx] if pack_idx >= 0 else None
+                        bkeys = sorted((cp.get("bits") or {}).keys()) if cp else []
+                        if bkeys:
+                            if manual_bit is None:
+                                manual_bit = bkeys[0]
+                            else:
+                                idx = bkeys.index(manual_bit) if manual_bit in bkeys else -1
+                                manual_bit = None if idx >= len(bkeys) - 1 else bkeys[idx + 1]
+                            cache["kitty_key"] = None
+                            set_toast(f"Bit -> {manual_bit or 'off'}")
                     elif ch == "p":
                         preview_idx = -1 if preview_idx >= len(MOODS) - 1 else preview_idx + 1
                         cache["kitty_key"] = None
